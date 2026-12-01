@@ -1,0 +1,235 @@
+// EyeSchool 0.5.0 — Scriptable for iPhone
+// All schedule data stays on this device. No account credentials are needed.
+const HOME = 'https://www.gosuslugi.ru/school';
+const DAYS = ['Воскресенье','Понедельник','Вторник','Среда','Четверг','Пятница','Суббота'];
+const FM = FileManager.local();
+const PATH = FM.joinPath(FM.documentsDirectory(), 'EyeSchool-settings-v1.json');
+function load() {
+  const defaults = {days:{}, links:{}, shortcut:false,theme:"subject"};
+  try {
+    if (!FM.fileExists(PATH)) return defaults;
+    const data = JSON.parse(FM.readString(PATH));
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return defaults;
+    return {...defaults, ...data};
+  } catch (_) { return defaults; }
+}
+const BG=FM.joinPath(FM.documentsDirectory(),'EyeSchool-wallpaper-medium.png');
+const BG_LARGE=FM.joinPath(FM.documentsDirectory(),'EyeSchool-wallpaper-large.png');
+const CALC='https://opex149.github.io/eyebar-website/eyecalc/';
+function save(s) { FM.writeString(PATH, JSON.stringify(s)); }
+function clock(s) { return s.slice(0,5); }
+function minutes(s) { const [h,m] = s.split(':').map(Number); return h*60+m; }
+function parseDay(raw) {
+  if (!raw.trim()) return [];
+  const rows = raw.split(/[;\n]+/).filter(x=>x.trim()).map(x=>{
+    const m = x.trim().match(/^(\d{1,2}:\d{2})\s*[-–—]\s*(\d{1,2}:\d{2})\s+(.+)$/);
+    if (!m) throw Error('Формат: 08:00-08:40 Математика');
+    const start=m[1].padStart(5,'0'), end=m[2].padStart(5,'0');
+    for (const t of [start,end]) { const [h,n]=t.split(':').map(Number); if(h>23 || n>59) throw Error('Неверное время: '+t); }
+    if(minutes(end)<=minutes(start)) throw Error('Конец урока должен быть позже начала.');
+    return {start,end,subject:m[3].trim()};
+  }).sort((a,b)=>minutes(a.start)-minutes(b.start));
+  for(let i=1;i<rows.length;i++) if(minutes(rows[i].start)<minutes(rows[i-1].end)) throw Error('Уроки пересекаются по времени.');
+  return rows;
+}
+function at(now, time) { const d=new Date(now); const [h,m]=time.split(':').map(Number); d.setHours(h,m,0,0); return d; }
+function getState(s,now) {
+  const lessons=s.days[now.getDay()]||[];
+  const active=lessons.findIndex(l=>now>=at(now,l.start)&&now<at(now,l.end));
+  if(active>=0) { const l=lessons[active]; return {label:`СЕЙЧАС • ${active+1}-Й УРОК`,title:l.subject,sub:`${clock(l.start)} — ${clock(l.end)}`,target:at(now,l.end),next:lessons[active+1]?.subject||'Последний урок',subject:l.subject}; }
+  const i=lessons.findIndex(l=>now<at(now,l.start));
+  if(i>=0) { const l=lessons[i]; return {label:i===0?'ДО НАЧАЛА УРОКОВ':'ПЕРЕМЕНА',title:i===0?'Скоро в школу':'Перемена',sub:`Начало в ${l.start}`,target:at(now,l.start),next:l.subject,subject:l.subject}; }
+  for(let n=1;n<=7;n++) { const d=new Date(now); d.setDate(d.getDate()+n); const l=(s.days[d.getDay()]||[])[0]; if(l) return {label:lessons.length?'НА СЕГОДНЯ ВСЁ':'СВОБОДНЫЙ ДЕНЬ',title:lessons.length?'Уроки закончились':'Нет уроков',sub:`${DAYS[d.getDay()]} • ${l.start}`,next:l.subject,subject:l.subject}; }
+  return {label:'НАСТРОЙКА',title:'Добавь расписание',sub:'Открой EyeSchool в Scriptable',next:'Расписание пока пустое'};
+}
+function urlFor(s,subject) { return (subject && s.links[subject]) || (s.shortcut?'shortcuts://run-shortcut?name=EyeSchool%20Diary':HOME); }
+async function message(title,body) { const a=new Alert(); a.title=title; a.message=body; a.addAction('OK'); await a.presentAlert(); }
+// Each subject has its own icon, accent and dark base.
+const THEMES=[
+ [/математ|алгебр|геометр/,'function','#60A5FA','#142B48'],
+ [/русск/,'textformat.abc','#F87171','#462228'],
+ [/литератур|чтени/,'book','#F9A8D4','#40233A'],
+ [/англ|иностран/,'globe','#C4A5FF','#32234B'],
+ [/истори/,'building.columns','#FBBF24','#45351C'],
+ [/географ/,'globe.europe.africa','#5EEAD4','#173B3D'],
+ [/биолог|окружающ/,'leaf','#86EFAC','#1B382A'],
+ [/физкульт|спорт/,'figure.run','#FB923C','#442A1B'],
+ [/изо|рисован/,'paintbrush','#F472B6','#482342'],
+ [/музык/,'music.note','#A5B4FC','#29294B'],
+ [/информат/,'desktopcomputer','#67E8F9','#1B3145'],
+ [/технолог|труд/,'hammer','#E9B87F','#3C2D20'],
+ [/обществ/,'person.2','#A3E635','#293B1D'],
+ [/физик/,'atom','#818CF8','#252A51'],
+ [/хими/,'flask','#34D399','#153C31'],
+ [/разговор/,'bubble.left.and.bubble.right','#FCA5A5','#422830'],
+ [/однкнр|орксэ/,'sparkles','#E9D5FF','#382C46'],
+];
+function themeFor(subject=''){
+ const n=subject.toLowerCase(); const t=THEMES.find(t=>t[0].test(n));
+ if(t)return {icon:t[1],accent:t[2],base:t[3]};
+ let h=0;for(const c of n)h=(Math.imul(h,31)+c.charCodeAt(0))>>>0;
+ const fallback=[['#93C5FD','#203552'],['#D8B4FE','#3D2850'],['#FDE68A','#44391F'],['#99F6E4','#1D3D3A']][h%4];
+ return {icon:'book.closed',accent:fallback[0],base:fallback[1]};
+}
+function crop(image,x,y,w,h){
+ if(![x,y,w,h].every(Number.isFinite)||x<0||y<0||w<=0||h<=0||x+w>image.size.width||y+h>image.size.height)throw Error('Область выходит за границы изображения.');
+ const d=new DrawContext();d.size=new Size(w,h);d.opaque=true;d.respectScreenScale=false;d.drawImageAtPoint(image,new Point(-x,-y));return d.getImage();
+}
+async function wallpaper(s){
+ const pick=new Alert();pick.title='Размер виджета';pick.addAction('Средний');pick.addAction('Большой');pick.addCancelAction('Назад');const chosen=await pick.presentSheet();if(chosen<0)return;const large=chosen===1;
+ const a=new Alert();a.title='Прозрачный фон';a.message='Сделай скриншот пустой страницы рабочего стола (без виджетов и значков). Или заранее обрежь обои под выбранный виджет.';
+ a.addAction('Скриншот рабочего стола');a.addAction('Готовый обрезанный фон');a.addCancelAction('Назад');const k=await a.presentSheet();if(k<0)return;
+ try{
+ const img=await Photos.fromLibrary();if(!img)return;
+ let result=img;
+ if(k===0){
+ const a=new Alert();a.title='Положение виджета';(large?['Верх','Низ','Координаты вручную']:['Верх','Середина','Низ','Координаты вручную']).forEach(x=>a.addAction(x));a.addCancelAction('Назад');const pos=await a.presentSheet();if(pos<0)return;
+ const standard=img.size.width===1170&&img.size.height===2532;const manual=pos===(large?2:3);
+ let values=large?[78,[201,789][Math.min(pos,1)],1014,1062]:[78,[201,789,1377][Math.min(pos,2)],1014,474];
+ if(standard&&!manual){const mode=new Alert();mode.title='Размер иконок рабочего стола';mode.addAction('Обычные (с подписями)');mode.addAction('Крупные (без подписей)');mode.addCancelAction('Назад');const m=await mode.presentSheet();if(m<0)return;if(m===1)values=large?[58,[199,757][pos],1053,1053]:[58,[199,757,1315][pos],1053,495];}
+ if(!standard||manual)values=[0,0,img.size.width,Math.round(img.size.width*(large?1062:474)/1014)];
+ const e=new Alert();e.title='Границы фона';e.message='Проверь координаты в пикселях. Пресеты для iPhone 13 Pro могут требовать поправки на новых iOS. Размер снимка: '+img.size.width+' × '+img.size.height;
+ ['X','Y','Ширина','Высота'].forEach((label,i)=>e.addTextField(label,String(values[i])));e.addAction('Обрезать');e.addCancelAction('Отмена');if(await e.presentAlert()<0)return;
+ values=values.map((_,i)=>Number(e.textFieldValue(i)));result=crop(img,...values);
+ }
+ FM.writeImage(large?BG_LARGE:BG,result);s.theme='glass';save(s);await message('Фон сохранён','Выбери Glass или Transparent в меню оформления. Для проверки открой предпросмотр.');
+ }catch(err){await message('Не удалось установить фон',String(err.message||err));}
+}
+const NOTES=FM.joinPath(FM.documentsDirectory(),'EyeSchool-notes');
+const SITE='https://opex149.github.io/eyebar-website/eyeschool/';
+function keyFor(subject){return String(subject).trim().toLowerCase().replace(/ё/g,'е');}
+function subjectList(s){return [...new Set(Object.values(s.days).flat().map(x=>x.subject))];}
+function scriptLink(action,subject=''){const u=URLScheme.forRunningScript();return u+(u.includes('?')?'&':'?')+'action='+encodeURIComponent(action)+'&subject='+encodeURIComponent(subject);}
+async function chooseSubject(s){const subjects=subjectList(s);const a=new Alert();a.title='Предмет';subjects.forEach(x=>a.addAction(x));a.addAction('Другой предмет');a.addCancelAction('Назад');const k=await a.presentSheet();if(k<0)return null;if(k<subjects.length)return subjects[k];const b=new Alert();b.title='Название предмета';b.addTextField('Предмет','');b.addAction('Открыть');b.addCancelAction('Отмена');return await b.presentAlert()<0?null:b.textFieldValue(0).trim();}
+async function notes(s,subject){
+ if(!subject)subject=await chooseSubject(s);if(!subject)return;
+ const key=keyFor(subject);s.notes=s.notes||{};
+ if(!Object.prototype.hasOwnProperty.call(s.notes,key))Object.defineProperty(s.notes,key,{value:[],writable:true,enumerable:true,configurable:true});
+ const items=s.notes[key];if(!FM.fileExists(NOTES))FM.createDirectory(NOTES,true);
+ while(true){
+ const a=new Alert();a.title='Конспекты • '+subject;a.message=items.length+' фото · доступны офлайн';
+ items.forEach((v,i)=>a.addAction((i+1)+'. '+v.title));a.addAction('＋ Добавить фото');a.addCancelAction('Закрыть');const k=await a.presentSheet();if(k<0)return;
+ if(k===items.length){try{const img=await Photos.fromLibrary();if(!img)continue;const b=new Alert();b.title='Название фото';b.addTextField('Например: правило', 'Конспект '+(items.length+1));b.addAction('Сохранить');b.addCancelAction('Отмена');if(await b.presentAlert()<0)continue;const id=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10)+'.png';FM.writeImage(FM.joinPath(NOTES,id),img);items.push({id,title:b.textFieldValue(0).trim()||'Конспект'});save(s);}catch(e){await message('Фото не добавлено',String(e));}}
+ else{const v=items[k];const b=new Alert();b.title=v.title;b.addAction('Посмотреть фото');b.addAction('Удалить фото');b.addCancelAction('Назад');const j=await b.presentSheet();if(j===0){const path=FM.joinPath(NOTES,v.id);if(FM.fileExists(path))await QuickLook.present(FM.readImage(path),true);else await message('Фото отсутствует','Добавь его заново.');}if(j===1){const c=new Alert();c.title='Удалить '+v.title+'?';c.addDestructiveAction('Удалить');c.addCancelAction('Отмена');if(await c.presentAlert()===0){const path=FM.joinPath(NOTES,v.id);if(FM.fileExists(path))FM.remove(path);items.splice(k,1);save(s);}}}
+ }
+}
+function validateImport(raw){const o=JSON.parse(raw);if(o.format!=='EyeSchool-0.4'||!o.days||typeof o.days!=='object')throw Error('Это не файл настроек EyeSchool 0.4.');const days={},links={};for(let d=0;d<7;d++){const rows=o.days[d]||[];if(!Array.isArray(rows)||rows.length>20)throw Error('Неверные уроки');days[d]=parseDay(rows.map(l=>`${l.start}-${l.end} ${l.subject}`).join('\n'));}for(const [k,v] of Object.entries(o.links||{})){if(typeof v!=='string'||!/^https:\/\/[^\s]+$/i.test(v))throw Error('Неверная ссылка');if(k!=='__proto__')links[k]=v;}const theme=['subject','transparent','glass','auto','dark','amber'].includes(o.theme)?o.theme:'subject';return {days,links,theme,shortcut:o.shortcut===true};}
+async function applySettings(s,raw){const v=validateImport(raw);const a=new Alert();a.title='Применить настройки сайта?';a.message='Расписание и оформление будут обновлены. Фото останутся на телефоне.';a.addAction('Применить');a.addCancelAction('Отмена');if(await a.presentAlert()<0)return false;Object.assign(s,v);save(s);return true;}
+async function importSettings(s){try{let path=await DocumentPicker.openFile();if(Array.isArray(path))path=path[0];if(!path)return;const data=Data.fromFile(path);if(!data)throw Error('Файл недоступен');if(await applySettings(s,data.toRawString()))await message('Готово','Настройки импортированы. Для прозрачности отдельно настрой обои.');}catch(e){await message('Импорт не удался',String(e));}}
+async function importFromSite(s,raw){try{if(typeof raw!=='string'||raw.length>100000)throw Error('Настройки не получены. Используй импорт JSON.');if(await applySettings(s,raw))await build(s).presentMedium();}catch(e){await message('Не удалось применить настройки',String(e));}}
+
+async function menu(s) {
+  while(true) {
+    const a=new Alert(); a.title='EyeSchool'; a.message='Расписание хранится на этом iPhone.';
+    a.addAction('Редактировать расписание'); a.addAction('Ссылка на ДЗ по предмету'); a.addAction('Открывать приложение через Команды: '+(s.shortcut?'вкл.':'выкл.')); a.addAction('Предпросмотр виджета'); a.addAction('Цвет оформления'); a.addAction('Настроить прозрачный фон'); a.addAction('Конспекты и фото'); a.addAction('Импорт настроек сайта'); a.addAction('Сайт настройки'); a.addCancelAction('Готово');
+    const c=await a.presentSheet(); if(c<0)return;
+    if(c===0) {
+      const p=new Alert(); p.title='Выбери день'; const order=[1,2,3,4,5,6,0]; order.forEach(d=>p.addAction(DAYS[d])); p.addCancelAction('Назад'); const k=await p.presentSheet(); if(k<0)continue; const d=order[k];
+      const e=new Alert(); e.title=DAYS[d]; e.message='Введи уроки через точку с запятой. Пустое поле = выходной.\nПример: 08:00-08:40 Математика; 08:50-09:30 Русский язык';
+      e.addTextField('Время и предмет',(s.days[d]||[]).map(l=>`${l.start}-${l.end} ${l.subject}`).join('; ')); e.addAction('Сохранить'); e.addCancelAction('Отмена'); if(await e.presentAlert()<0)continue;
+      try { s.days[d]=parseDay(e.textFieldValue(0)); save(s); } catch(err) { await message('Проверь расписание',String(err.message||err)); }
+    } else if(c===1) {
+      const e=new Alert(); e.title='Ссылка на домашнее задание'; e.message='Если в дневнике есть постоянная HTTPS-ссылка на предмет, вставь её. Пустая ссылка удаляет настройку.'; e.addTextField('Название предмета как в расписании',''); e.addTextField('https://…',''); e.addAction('Сохранить'); e.addCancelAction('Отмена'); if(await e.presentAlert()<0)continue;
+      const subject=e.textFieldValue(0).trim(), url=e.textFieldValue(1).trim(); if(!subject || (url&&!/^https:\/\/[^\s]+$/i.test(url))) {await message('Ошибка','Нужно название предмета и действительная HTTPS-ссылка.');continue;} if(url)s.links[subject]=url; else delete s.links[subject]; save(s);
+    } else if(c===2) {s.shortcut=!s.shortcut;save(s);if(s.shortcut)await message('Настрой Команды','Создай команду с точным именем EyeSchool Diary и действием «Открыть приложение» → «Госуслуги Моя школа».');}
+    else if(c===3) {const a=new Alert();a.title='Размер предпросмотра';a.addAction('Средний');a.addAction('Большой');a.addCancelAction('Назад');const k=await a.presentSheet();if(k===0)await build(s,new Date(),'medium').presentMedium();if(k===1)await build(s,new Date(),'large').presentLarge();}
+    else if(c===4) {const t=new Alert();t.title='Оформление';['Subject — цвет предмета','Transparent — обои','Glass — цветное стекло','Classic — системное','Classic — тёмное','Янтарное'].forEach(x=>t.addAction(x));t.addCancelAction('Назад');const k=await t.presentSheet();if(k>=0){s.theme=['subject','transparent','glass','auto','dark','amber'][k];save(s);if(['transparent','glass'].includes(s.theme)&&!FM.fileExists(BG)&&!FM.fileExists(BG_LARGE))await wallpaper(s);}}
+    else if(c===5)await wallpaper(s);
+    else if(c===6)await notes(s);
+    else if(c===7)await importSettings(s);
+    else if(c===8){Safari.open(SITE);return;}
+  }
+}
+function overview(s,now) {
+  for(let offset=0;offset<=7;offset++) {
+    const day=new Date(now);day.setDate(day.getDate()+offset);
+    const rows=s.days[day.getDay()]||[];
+    const index=rows.findIndex(l=>offset>0||now<at(day,l.end));
+    if(index<0)continue;
+    const lesson=rows[index], active=offset===0&&now>=at(day,lesson.start);
+    return {day,rows,index,lesson,active,offset,rest:rows.slice(index+1,index+4),target:at(day,active?lesson.end:lesson.start)};
+  }
+  return null;
+}
+function build(s,now=new Date(),family=config.widgetFamily||'medium') {
+  const large=family==='large';const bgPath=large?BG_LARGE:BG;
+  const q=overview(s,now), w=new ListWidget();
+  const palettes={dark:['#17191E','#282B33','#FFFFFF','#A1A1AA','#93C5FD','#393D46'],amber:['#80511F','#9A6E3B','#FFF5DF','#F0D6AC','#FFE0A0','#AD8050']};
+  const light=['#F1F5FC','#DFE8F7','#17253B','#526174','#285DBD','#C4D0E3'];
+  const colors=(palettes[s.theme]||palettes.dark).map((hex,i)=>s.theme==='amber'||s.theme==='dark'?new Color(hex):Color.dynamic(new Color(light[i]),new Color(hex)));
+  let [bg,panel,fg,muted,accent,track]=colors;
+  const off=q&&q.offset>0;const current=off?{icon:'house',accent:'#86EFAC',base:'#183A2C'}:themeFor(q?.lesson.subject||'');
+  const colored=['subject','transparent','glass'].includes(s.theme);
+  const wallpaperMode=['transparent','glass'].includes(s.theme)&&FM.fileExists(bgPath);
+  if(colored){bg=new Color(current.base);panel=new Color(current.accent,0.12);fg=Color.white();muted=new Color('#E0E5EF');accent=new Color(current.accent);track=new Color('#FFFFFF',0.24);}
+  w.backgroundColor=bg;w.setPadding(large?15:12,large?16:13,large?15:12,large?16:13);
+  if(wallpaperMode){
+    const img=FM.readImage(bgPath);
+    // A very light dim layer for readability, stronger in Glass mode.
+    const d=new DrawContext();d.size=img.size;d.opaque=true;d.respectScreenScale=false;d.drawImageAtPoint(img,new Point(0,0));
+    d.setFillColor(new Color(s.theme==='glass'?current.base:'#000000',s.theme==='glass'?0.38:0.18));d.fillRect(new Rect(0,0,img.size.width,img.size.height));w.backgroundImage=d.getImage();
+    panel=new Color(current.base,s.theme==='glass'?0.60:0.25);
+  }else if(colored){const g=new LinearGradient();g.colors=[new Color(current.base),new Color('#10131C')];g.locations=[0,1];w.backgroundGradient=g;}
+  function line(parent,str,size,color,bold=false){const t=parent.addText(str);t.font=bold?Font.boldSystemFont(size):Font.systemFont(size);t.textColor=color;t.lineLimit=1;t.minimumScaleFactor=0.55;return t;}
+  function glyph(parent,subject,size){let image=SFSymbol.named(themeFor(subject).icon);if(!image)image=SFSymbol.named('book');const v=parent.addImage(image.image);v.imageSize=new Size(size,size);v.tintColor=colored?new Color(themeFor(subject).accent):accent;}
+  if(!q){line(w,'EyeSchool',15,accent,true);w.addSpacer();line(w,'Добавь расписание',22,fg,true);line(w,'Нажми для настройки',12,muted);w.addSpacer();w.url=URLScheme.forRunningScript();return w;}
+  const today=s.days[now.getDay()]||[];
+  const finished=off&&today.length>0;
+  function button(parent,title,sub,url,color=accent){
+    const b=parent.addStack();b.layoutVertically();b.setPadding(7,10,7,10);b.cornerRadius=12;b.backgroundColor=panel;b.url=url;b.size=new Size(large?132:0,large?48:32);line(b,title,large?15:11,color,true);if(large&&sub)line(b,sub,10,muted);return b;
+  }
+  function header(label){const top=w.addStack();top.centerAlignContent();line(top,label,large?11:9,accent,true);top.addSpacer();const set=top.addStack();line(set,'EyeSchool ⚙',large?13:10,muted,true);set.url=URLScheme.forRunningScript();}
+  function nextRefresh(){if(!off)return q.target;const midnight=new Date(now);midnight.setHours(24,0,0,0);return midnight;}
+  if(off&&!large){
+    w.url=URLScheme.forRunningScript();header(finished?'УРОКИ ЗАКОНЧИЛИСЬ':'СВОБОДНЫЙ ДЕНЬ');w.addSpacer(6);
+    line(w,finished?'Домой, ура! 🎉':'Отдыхаем! 🎉',25,fg,true);w.addSpacer(5);
+    line(w,'Следующий урок: '+q.lesson.subject,13,muted,true);
+    line(w,(q.offset===1?'Завтра':DAYS[q.day.getDay()])+' · '+q.lesson.start,11,muted);w.addSpacer();
+    const a=w.addStack();a.spacing=8;button(a,'ДЗ ›','',urlFor(s,q.lesson.subject));button(a,'Фото ›','',scriptLink('notes',q.lesson.subject));w.refreshAfterDate=nextRefresh();return w;
+  }
+  if(large){
+    w.url=URLScheme.forRunningScript();
+    header(off?(finished?'УРОКИ ЗАКОНЧИЛИСЬ':'СВОБОДНЫЙ ДЕНЬ'):(q.active?'СЕЙЧАС • '+(q.index+1)+'-Й УРОК':q.index?'ПЕРЕМЕНА':'ДО НАЧАЛА УРОКОВ'));
+    w.addSpacer(7);
+    if(off){line(w,finished?'Домой, ура! 🎉':'Отдыхаем! 🎉',28,fg,true);line(w,(q.offset===1?'Завтра':DAYS[q.day.getDay()])+' · '+q.lesson.start+' · '+q.lesson.subject,12,muted);}
+    else{const name=w.addStack();name.centerAlignContent();name.spacing=6;glyph(name,q.lesson.subject,21);line(name,q.lesson.subject,23,fg,true);const info=w.addStack();info.centerAlignContent();line(info,q.lesson.start+'–'+q.lesson.end,21,fg,true);info.addSpacer();line(info,q.active?'До звонка ':'До начала ',10,muted);const timer=info.addDate(q.target);timer.applyTimerStyle();timer.font=Font.boldSystemFont(12);timer.textColor=accent;if(q.active){w.addSpacer(4);const progress=Math.max(0,Math.min(1,(now-at(q.day,q.lesson.start))/(at(q.day,q.lesson.end)-at(q.day,q.lesson.start))));const bar=w.addStack();bar.size=new Size(260,5);bar.backgroundColor=track;bar.cornerRadius=3;const fill=bar.addStack();fill.size=new Size(Math.max(1,260*progress),5);fill.backgroundColor=accent;fill.cornerRadius=3;bar.addSpacer();}}
+    w.addSpacer(8);
+    line(w,off?'СЛЕДУЮЩИЙ УЧЕБНЫЙ ДЕНЬ':'РАСПИСАНИЕ НА СЕГОДНЯ',10,muted,true);w.addSpacer(3);
+    const schedule=w.addStack();schedule.layoutVertically();schedule.spacing=2;
+    const first=Math.max(0,q.index-2);const start=Math.min(first,Math.max(0,q.rows.length-6));
+    for(let i=start;i<Math.min(q.rows.length,start+6);i++){
+      const l=q.rows[i],r=schedule.addStack();r.centerAlignContent();r.spacing=5;r.url=urlFor(s,l.subject);const isCurrent=!off&&i===q.index;const done=!off&&i<q.index;const c=colored?new Color(themeFor(l.subject).accent):fg;
+      if(isCurrent){r.backgroundColor=panel;r.cornerRadius=6;}r.setPadding(1,3,1,3);
+      line(r,done?'✓':String(i+1),10,done?muted:isCurrent?accent:muted,true);glyph(r,l.subject,12);line(r,l.subject,12,done?muted:c,isCurrent);r.addSpacer();line(r,l.start+'–'+l.end,10,muted);
+    }
+    w.addSpacer();
+    const a=w.addStack();a.spacing=7;button(a,'ДЗ','Дневник',urlFor(s,q.lesson.subject));a.addSpacer();button(a,'Фото','Конспекты',scriptLink('notes',q.lesson.subject));
+    w.addSpacer(5);
+    const b=w.addStack();b.spacing=7;button(b,'EyeCalc','Калькулятор ↗',CALC,new Color('#B5E655'));b.addSpacer();button(b,'Настройки','EyeSchool ↗',URLScheme.forRunningScript());
+    w.refreshAfterDate=nextRefresh();return w;
+  }
+  w.url=urlFor(s,q.lesson.subject);
+  const top=w.addStack();top.centerAlignContent();line(top,q.active?`СЕЙЧАС • ${q.index+1}-Й УРОК`:q.offset===0&&q.index>0?'ПЕРЕМЕНА • ДАЛЬШЕ':'СЛЕДУЮЩИЙ УРОК',9,accent,true);top.addSpacer();const settings=top.addStack();line(settings,'EyeSchool ⚙',10,muted,true);settings.url=URLScheme.forRunningScript();
+  w.addSpacer(7);
+  const body=w.addStack();body.layoutHorizontally();body.topAlignContent();body.spacing=9;
+  const left=body.addStack();left.layoutVertically();
+  const sub=left.addStack();sub.centerAlignContent();sub.spacing=5;glyph(sub,q.lesson.subject,17);line(sub,q.lesson.subject,16,fg,true);
+  left.addSpacer(5);line(left,`${q.lesson.start}–${q.lesson.end}`,21,fg,true);left.addSpacer(3);
+  const info=left.addStack();info.centerAlignContent();info.spacing=4;
+  if(q.offset===0){line(info,q.active?'До звонка':'До начала',10,muted);const date=info.addDate(q.target);date.applyTimerStyle();date.font=Font.boldSystemFont(11);date.textColor=accent;}
+  else line(info,q.offset===1?'Завтра':DAYS[q.day.getDay()],11,muted,true);
+  left.addSpacer(5);
+  if(q.active){const width=106;const progress=Math.max(0,Math.min(1,(now-at(q.day,q.lesson.start))/(at(q.day,q.lesson.end)-at(q.day,q.lesson.start))));const bar=left.addStack();bar.size=new Size(width,4);bar.backgroundColor=track;bar.cornerRadius=2;const fill=bar.addStack();fill.size=new Size(Math.max(1,width*progress),4);fill.cornerRadius=2;fill.backgroundColor=accent;bar.addSpacer();left.addSpacer(5);}
+  const dots=left.addStack();dots.spacing=4;
+  for(let i=0;i<Math.min(q.rows.length,12);i++){const d=dots.addStack();d.size=new Size(6,6);d.cornerRadius=3;d.backgroundColor=i===q.index?accent:i<q.index?muted:track;}
+  left.addSpacer(4);const actions=left.addStack();actions.spacing=9;const hw=actions.addStack();line(hw,'ДЗ ›',10,accent,true);hw.url=urlFor(s,q.lesson.subject);const ns=actions.addStack();line(ns,'Фото ›',10,accent,true);ns.url=scriptLink('notes',q.lesson.subject);
+  const right=body.addStack();right.layoutVertically();right.size=new Size(115,0);right.setPadding(7,8,7,8);right.backgroundColor=panel;right.cornerRadius=13;
+  line(right,'ДАЛЬШЕ',9,muted,true);right.addSpacer(4);
+  if(!q.rest.length){line(right,'Последний урок',11,fg,true);}
+  for(let i=0;i<q.rest.length;i++){const lesson=q.rest[i];const r=right.addStack();r.layoutHorizontally();r.centerAlignContent();r.spacing=4;r.url=urlFor(s,lesson.subject);glyph(r,lesson.subject,12);const t=r.addStack();t.layoutVertically();line(t,lesson.subject,11,colored?new Color(themeFor(lesson.subject).accent):fg,true);line(t,`${lesson.start}–${lesson.end}`,9,muted);if(i<q.rest.length-1)right.addSpacer(4);}
+  w.addSpacer();w.refreshAfterDate=q.target;return w;
+}
+const settings=load();settings.days=settings.days||{};settings.links=settings.links||{};settings.theme=settings.theme||'subject';
+if(!settings.v03){settings.theme='subject';settings.v03=true;save(settings);}
+if(config.runsInWidget){Script.setWidget(build(settings));} else {if(args.queryParameters?.action==='apply')await importFromSite(settings,args.queryParameters.settings);else if(args.queryParameters?.action==='notes')await notes(settings,args.queryParameters.subject);else await menu(settings);Script.setWidget(build(settings));}
+Script.complete();
