@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#19122c">
+<title>С днём рождения, Оля!</title>
+<style>
+* { box-sizing: border-box }
+body {
+  margin: 0; min-height: 100svh; display: grid; place-items: center;
+  padding: 28px 16px; color: #fff5ea; background: #19122c;
+  background-image: radial-gradient(ellipse at 50% 5%, #56365d, transparent 65%),
+    radial-gradient(ellipse at 0% 100%, #382044, transparent 55%);
+  font-family: system-ui, sans-serif;
+}
+main {
+  width: min(100%, 620px); position: relative; overflow: hidden; padding: 44px 22px 24px;
+  border: 1px solid #e6bd8b65; border-radius: 32px; text-align: center;
+  background: #21172b; box-shadow: 0 24px 80px #0e081a9c;
+}
+.sparkle { color: #ffce8d; font-size: 38px; line-height: 1 }
+.corner { position: absolute; color: #ffce8d; opacity: .7; font-size: 24px; top: 28px }
+.left { left: 28px }
+.right { right: 28px }
+h1 { margin: 16px 0; font: 500 clamp(43px, 9vw, 78px)/.98 Georgia, serif; letter-spacing: -.05em }
+h1 span { display: block; color: #ffcb9c; font-style: italic }
+.count { font: 500 92px/1 Georgia, serif; color: #ffcb9c; margin-top: 20px }
+#intro, #countdown { padding: 28px 0 42px }
+#restart { margin-top: 12px }
+#countdown:focus, #greeting:focus { outline: none }
+p { margin: 22px auto 0; max-width: 340px; line-height: 1.65; color: #f0d9e8 }
+.cake { width: 116px; margin: 24px auto 20px; display: grid; justify-items: center }
+.flame { width: 13px; height: 20px; margin-bottom: 4px; background: #ffd178; border-radius: 85% 20% 65% 60%; rotate: -22deg; box-shadow: 0 0 24px 8px #fbb05271 }
+.flame.out { visibility: hidden }
+.candle { width: 8px; height: 26px; border-radius: 3px 3px 0 0; background: repeating-linear-gradient(-30deg,#fbd7e0 0 4px,#ac5588 4px 8px) }
+.layers { width: 100%; height: 42px; border-radius: 12px 12px 5px 5px; background: linear-gradient(#ffd1bb 0 28%,#bb668d 28% 58%,#e596a9 58% 72%,#bb668d 72%); box-shadow: 0 5px 0 -2px #e6bd8b }
+.actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px }
+button { cursor: pointer; border: 1px solid #ffcb9c; border-radius: 40px; padding: 11px 17px; min-height: 44px; background: #ffcb9c; color: #28182a; font: 650 14px system-ui }
+button + button { background: transparent; color: #ffe4c5 }
+button:focus-visible { outline: 2px solid white; outline-offset: 4px }
+#status { min-height: 1.5em; margin-top: 12px; font-size: 14px }
+.star { pointer-events: none; position: fixed; top: 50%; left: 50%; color: var(--color); font-size: var(--size); animation: burst 1.2s ease-out forwards }
+@keyframes burst {
+  from { transform: translate(-50%, -50%) scale(.3) }
+  to { transform: translate(var(--x), var(--y)) rotate(var(--angle)); opacity: 0 }
+}
+</style>
+</head>
+<body>
+<main>
+<div class="corner left" aria-hidden="true">✦</div>
+<div class="corner right" aria-hidden="true">✧</div>
+<div class="sparkle" aria-hidden="true">✷</div>
+<section id="intro">
+<h1>Оля, для тебя сюрприз!</h1>
+<button type="button" id="open-card">Открыть открытку</button>
+</section>
+<section id="countdown" hidden tabindex="-1" aria-label="Обратный отсчёт">
+<p>Открываем открытку…</p>
+<div class="count" id="count" role="status">3</div>
+</section>
+<section id="greeting" hidden tabindex="-1" aria-labelledby="birthday-title">
+<h1 id="birthday-title"><span>Оля,</span> с днем рождения !!!</h1>
+<p>Чуда и волшебства в твоем новом личном году ⭐️</p>
+<div class="cake" aria-hidden="true"><div class="flame"></div><div class="candle"></div><div class="layers"></div></div>
+<div class="actions">
+<button type="button" id="wish">Задуть свечу</button>
+<button type="button" id="fireworks">Запустить звёзды</button>
+</div>
+<p id="status" role="status"></p>
+<button type="button" id="restart">Посмотреть ещё раз</button>
+</section>
+</main>
+<script>
+const status = document.querySelector('#status');
+const flame = document.querySelector('.flame');
+const wish = document.querySelector('#wish');
+const colors = ['#ffce87', '#ffc0dc', '#d2b8ff', '#fff4db'];
+const intro = document.querySelector('#intro');
+const countdown = document.querySelector('#countdown');
+const count = document.querySelector('#count');
+const greeting = document.querySelector('#greeting');
+const openCard = document.querySelector('#open-card');
+
+openCard.addEventListener('click', () => {
+  let remaining = 3;
+  count.textContent = remaining;
+  intro.hidden = true;
+  countdown.hidden = false;
+  countdown.focus();
+  const timer = setInterval(() => {
+    remaining--;
+    if (remaining > 0) {
+      count.textContent = remaining;
+      return;
+    }
+    clearInterval(timer);
+    countdown.hidden = true;
+    greeting.hidden = false;
+    greeting.focus();
+    launchStars();
+  }, 1000);
+});
+
+document.querySelector('#restart').addEventListener('click', () => {
+  document.querySelectorAll('.star').forEach(star => star.remove());
+  flame.classList.remove('out');
+  wish.textContent = 'Задуть свечу';
+  status.textContent = '';
+  greeting.hidden = true;
+  intro.hidden = false;
+  openCard.focus();
+});
+
+wish.addEventListener('click', () => {
+  const extinguished = flame.classList.toggle('out');
+  wish.textContent = extinguished ? 'Зажечь снова' : 'Задуть свечу';
+  status.textContent = extinguished ? 'Пусть желание сбудется! ✨' : 'Свеча снова горит 🕯️';
+});
+
+document.querySelector('#fireworks').addEventListener('click', launchStars);
+
+function launchStars() {
+  status.textContent = 'Звёздный салют для Оли! ✨';
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.querySelectorAll('.star').forEach(star => star.remove());
+  for (let index = 0; index < 38; index++) {
+    const star = document.createElement('span');
+    const angle = index * Math.PI * 2 / 38;
+    const distance = .2 + Math.random() * .28;
+    star.className = 'star';
+    star.setAttribute('aria-hidden', 'true');
+    star.textContent = index % 3 === 0 ? '✶' : '✦';
+    star.style.setProperty('--x', Math.cos(angle) * distance * 100 + 'vw');
+    star.style.setProperty('--y', Math.sin(angle) * distance * 100 + 'vh');
+    star.style.setProperty('--angle', index * 19 + 'deg');
+    star.style.setProperty('--size', 12 + Math.random() * 18 + 'px');
+    star.style.setProperty('--color', colors[index % colors.length]);
+    star.addEventListener('animationend', () => star.remove(), { once: true });
+    document.body.append(star);
+  }
+}
+</script>
+</body>
+</html>
